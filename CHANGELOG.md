@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.1.0] - 2026-12-11
+
+### Fixed
+
+- lsusb: verbose: comparing output of `cyme --lsusb --verbose` with `lsusb --verbose` and fixing discrepancies ([#126](https://github.com/tuna-f1sh/cyme/pull/126)).
+
 ## [3.0.2] - 2026-09-11
 
 ### Fixed
