@@ -260,6 +260,25 @@ impl TypeCPort {
                 && port_path.ports().starts_with(p.ports())
         })
     }
+
+    /// Whether a device at `port_path` is directly at the other end of this port's cable: on one of [`Self::usb_ports`] rather than behind a hub or tunnelled. Only then does [`Self::cable`] describe the device's own connection
+    ///
+    /// ```
+    /// use cyme::usb::{PortPath, typec::TypeCPort};
+    /// let port = TypeCPort {
+    ///     usb_ports: vec![PortPath::new(0, vec![1])],
+    ///     tunnelled_buses: vec![32],
+    ///     ..Default::default()
+    /// };
+    /// assert!(port.is_direct(&PortPath::new(0, vec![1])));
+    /// // behind a hub
+    /// assert!(!port.is_direct(&PortPath::new(0, vec![1, 2])));
+    /// // tunnelled: the partner is a USB4 router, not a USB device
+    /// assert!(!port.is_direct(&PortPath::new(32, vec![1])));
+    /// ```
+    pub fn is_direct(&self, port_path: &PortPath) -> bool {
+        self.usb_ports.contains(port_path)
+    }
 }
 
 #[cfg(test)]

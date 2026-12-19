@@ -1875,6 +1875,13 @@ impl Device {
         self.typec_port.as_deref()
     }
 
+    /// Type-C cable the device is directly connected by: the device is at the other end of the [`TypeCPort`] cable rather than downstream of a hub or tunnel. Requires [`SystemProfile::link_typec_ports`]
+    pub fn typec_cable(&self) -> Option<&TypeCCable> {
+        self.typec_port()
+            .filter(|p| p.is_direct(&self.port_path()))
+            .and_then(|p| p.cable.as_ref())
+    }
+
     /// Recursively gets all devices in a [`Device`] and flattens them into a Vec of mutable references, **excluding** self
     pub fn flatten_mut(&mut self) -> Vec<&mut Device> {
         if let Some(d) = self.devices.as_mut() {

@@ -316,7 +316,7 @@ pub enum DeviceBlocks {
     NegotiatedSpeedMarketingLabel,
     /// USB Type-C connector the device is connected via
     TypecPort,
-    /// Summary of the cable in the USB Type-C connector the device is connected via: type, e-marker USB signalling, current and voltage
+    /// Summary of the USB Type-C cable the device is directly connected by: type, e-marker USB signalling, current and voltage. Not shown for devices downstream of a hub or tunnel since the cable is not theirs
     TypecCable,
 }
 
@@ -1003,11 +1003,7 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
                 .unwrap_or(0),
             DeviceBlocks::TypecCable => d
                 .iter()
-                .flat_map(|d| {
-                    d.typec_port()
-                        .and_then(|p| p.cable.as_ref())
-                        .map(|c| c.summary().len())
-                })
+                .flat_map(|d| d.typec_cable().map(|c| c.summary().len()))
                 .max()
                 .unwrap_or(0),
             _ => self.block_length().len(),
@@ -1090,9 +1086,7 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
             )),
             DeviceBlocks::TypecCable => Some(format!(
                 "{:pad$}",
-                d.typec_port()
-                    .and_then(|p| p.cable.as_ref())
-                    .map_or(String::from("-"), |c| c.summary()),
+                d.typec_cable().map_or(String::from("-"), |c| c.summary()),
                 pad = pad.get(self).unwrap_or(&0)
             )),
             DeviceBlocks::Icon => settings.icons.as_ref().map(|i| i.get_device_icon(d)),
