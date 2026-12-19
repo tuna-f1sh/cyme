@@ -6,6 +6,8 @@
 use super::*;
 use std::process::Command;
 
+pub mod typec;
+
 use core_foundation::{
     base::{CFType, TCFType},
     data::CFData,
@@ -264,6 +266,8 @@ pub fn get_spusb_with_options(options: &ProfilerOptions) -> Result<SystemProfile
         }
 
         if options.depth.includes_extra() {
+            sp.typec_ports = crate::profiler::get_typec_ports();
+
             #[cfg(all(feature = "libusb", not(feature = "nusb")))]
             {
                 crate::profiler::libusb::fill_spusb(&mut sp, options)?;

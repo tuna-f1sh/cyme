@@ -721,6 +721,10 @@ where
             spusb.buses.sort_by_key(|b| b.usb_bus_number);
         }
 
+        if options.depth.includes_extra() {
+            spusb.typec_ports = get_typec_ports();
+        }
+
         Ok(spusb)
     }
 
@@ -871,6 +875,23 @@ pub fn get_spusb_with_extra() -> Result<SystemProfile> {
         depth: ProfileDepth::Standard,
         ..Default::default()
     })
+}
+
+/// Profile the USB Type-C connectors on the system, including partner and cable identity where available
+///
+/// Returns `None` if unsupported on the platform or profiling failed (logged). Called by the profilers when [`ProfileDepth::includes_extra`] to fill [`SystemProfile::typec_ports`].
+pub fn get_typec_ports() -> Option<Vec<usb::TypeCPort>> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::typec::get_typec_ports()
+            .map_err(|e| log::warn!("Failed to profile Type-C ports: {e}"))
+            .ok()
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
 
 /// Build [`SystemProfile`] with [`ProfilerOptions`] to allow for more performant profiling when using filters
