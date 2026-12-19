@@ -25,9 +25,9 @@ pub struct SystemProfile {
     pub buses: Vec<Bus>,
     /// USB Type-C connectors on the host
     ///
-    /// Not part of the bus tree since a connector is not a USB device; [`TypeCPort::usb_ports`] links each to the root hub ports it is wired to. `None` when not profiled or unsupported on the platform, `Some(vec![])` when supported but no connectors found. See [`SystemProfile::link_typec_ports`] for attaching ports to [`Device`]s.
+    /// Not part of the bus tree since a connector is not a USB device; [`TypecPort::usb_ports`] links each to the root hub ports it is wired to. `None` when not profiled or unsupported on the platform, `Some(vec![])` when supported but no connectors found. See [`SystemProfile::link_typec_ports`] for attaching ports to [`Device`]s.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub typec_ports: Option<Vec<TypeCPort>>,
+    pub typec_ports: Option<Vec<TypecPort>>,
 }
 
 impl SystemProfile {
@@ -41,24 +41,24 @@ impl SystemProfile {
         self.buses.iter().all(|b| b.is_empty())
     }
 
-    /// Returns the [`TypeCPort`] a device at `port_path` is connected via, if known
-    pub fn get_typec_port(&self, port_path: &PortPath) -> Option<&TypeCPort> {
+    /// Returns the [`TypecPort`] a device at `port_path` is connected via, if known
+    pub fn get_typec_port(&self, port_path: &PortPath) -> Option<&TypecPort> {
         self.typec_ports
             .as_ref()?
             .iter()
             .find(|p| p.is_upstream_of(port_path))
     }
 
-    /// Attaches each [`TypeCPort`] in `typec_ports` to every [`Device`] downstream of it, accessible with [`Device::typec_port`]
+    /// Attaches each [`TypecPort`] in `typec_ports` to every [`Device`] downstream of it, accessible with [`Device::typec_port`]
     ///
     /// Required for display of Type-C device blocks. Call again if `typec_ports` or the buses change.
     pub fn link_typec_ports(&mut self) {
-        let ports: Vec<std::sync::Arc<TypeCPort>> = match self.typec_ports.as_ref() {
+        let ports: Vec<std::sync::Arc<TypecPort>> = match self.typec_ports.as_ref() {
             Some(p) if !p.is_empty() => p.iter().cloned().map(std::sync::Arc::new).collect(),
             _ => return,
         };
 
-        fn link(devices: &mut [Device], ports: &[std::sync::Arc<TypeCPort>]) {
+        fn link(devices: &mut [Device], ports: &[std::sync::Arc<TypecPort>]) {
             for device in devices {
                 let pp = device.port_path();
                 device.typec_port = ports.iter().find(|p| p.is_upstream_of(&pp)).cloned();
@@ -1332,7 +1332,7 @@ pub struct Device {
     pub last_event: Option<DeviceEvent>,
     /// Type-C connector the device is connected via, set by [`SystemProfile::link_typec_ports`]
     #[serde(skip)]
-    pub typec_port: Option<std::sync::Arc<TypeCPort>>,
+    pub typec_port: Option<std::sync::Arc<TypecPort>>,
     /// Internal data for cyme
     #[serde(skip)]
     pub internal: InternalData,
@@ -1871,12 +1871,12 @@ impl Device {
     }
 
     /// Type-C connector the device is connected via; requires [`SystemProfile::link_typec_ports`]
-    pub fn typec_port(&self) -> Option<&TypeCPort> {
+    pub fn typec_port(&self) -> Option<&TypecPort> {
         self.typec_port.as_deref()
     }
 
-    /// Type-C cable the device is directly connected by: the device is at the other end of the [`TypeCPort`] cable rather than downstream of a hub or tunnel. Requires [`SystemProfile::link_typec_ports`]
-    pub fn typec_cable(&self) -> Option<&TypeCCable> {
+    /// Type-C cable the device is directly connected by: the device is at the other end of the [`TypecPort`] cable rather than downstream of a hub or tunnel. Requires [`SystemProfile::link_typec_ports`]
+    pub fn typec_cable(&self) -> Option<&TypecCable> {
         self.typec_port()
             .filter(|p| p.is_direct(&self.port_path()))
             .and_then(|p| p.cable.as_ref())

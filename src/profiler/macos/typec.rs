@@ -196,19 +196,19 @@ fn children(entry: u32) -> impl Iterator<Item = IoService> {
         .flatten()
 }
 
-/// Map a macOS `Transports*` name to [`TypeCMode`]; 'CC' (configuration channel) is always present so is not a mode
-pub(crate) fn mode_from_transport(s: &str) -> Option<TypeCMode> {
+/// Map a macOS `Transports*` name to [`TypecMode`]; 'CC' (configuration channel) is always present so is not a mode
+pub(crate) fn mode_from_transport(s: &str) -> Option<TypecMode> {
     match s {
         "CC" => None,
-        "USB2" => Some(TypeCMode::Usb2),
-        "USB3" => Some(TypeCMode::Usb3),
-        "CIO" => Some(TypeCMode::Thunderbolt),
-        "DisplayPort" => Some(TypeCMode::DisplayPort),
-        s => Some(TypeCMode::Other(s.to_string())),
+        "USB2" => Some(TypecMode::Usb2),
+        "USB3" => Some(TypecMode::Usb3),
+        "CIO" => Some(TypecMode::Thunderbolt),
+        "DisplayPort" => Some(TypecMode::DisplayPort),
+        s => Some(TypecMode::Other(s.to_string())),
     }
 }
 
-fn modes(entry: u32, key: &'static str) -> Vec<TypeCMode> {
+fn modes(entry: u32, key: &'static str) -> Vec<TypecMode> {
     string_array_property(entry, key)
         .iter()
         .filter_map(|s| mode_from_transport(s))
@@ -301,7 +301,7 @@ fn tunnelled_buses() -> Result<Vec<(String, u8)>> {
         .collect())
 }
 
-fn read_port(service: &IoService) -> Option<TypeCPort> {
+fn read_port(service: &IoService) -> Option<TypecPort> {
     let entry = service.get();
     if string_property(entry, "PortTypeDescription").as_deref() != Some("USB-C") {
         return None;
@@ -322,10 +322,10 @@ fn read_port(service: &IoService) -> Option<TypeCPort> {
             _ => None,
         };
         (
-            Some(TypeCPartner {
+            Some(TypecPartner {
                 identity: partner_id,
             }),
-            Some(TypeCCable {
+            Some(TypecCable {
                 cable_type,
                 identity: cable_id,
             }),
@@ -334,7 +334,7 @@ fn read_port(service: &IoService) -> Option<TypeCPort> {
         (None, None)
     };
 
-    Some(TypeCPort {
+    Some(TypecPort {
         name,
         number: i64_property(entry, "PortNumber").and_then(|n| u8::try_from(n).ok()),
         connected,
@@ -367,7 +367,7 @@ fn root_port_links() -> Result<Vec<(String, PortPath)>> {
 }
 
 /// Profile the USB Type-C connectors on the system with partner and cable identity, linked to root hub ports
-pub fn get_typec_ports() -> Result<Vec<TypeCPort>> {
+pub fn get_typec_ports() -> Result<Vec<TypecPort>> {
     let links = root_port_links()?;
     log::trace!("Type-C root port links: {links:?}");
 
@@ -377,7 +377,7 @@ pub fn get_typec_ports() -> Result<Vec<TypeCPort>> {
         "Thunderbolt switch controllers: {tb_controllers:?}, tunnelled USB buses: {tunnels:?}"
     );
 
-    let mut ports: Vec<TypeCPort> = Vec::new();
+    let mut ports: Vec<TypecPort> = Vec::new();
     for service in matching_services(PORT_CLASS)? {
         let Some(mut port) = read_port(&service) else {
             continue;
@@ -440,10 +440,10 @@ mod tests {
     #[test]
     fn test_mode_from_transport() {
         assert_eq!(mode_from_transport("CC"), None);
-        assert_eq!(mode_from_transport("CIO"), Some(TypeCMode::Thunderbolt));
+        assert_eq!(mode_from_transport("CIO"), Some(TypecMode::Thunderbolt));
         assert_eq!(
             mode_from_transport("PCIe"),
-            Some(TypeCMode::Other(String::from("PCIe")))
+            Some(TypecMode::Other(String::from("PCIe")))
         );
     }
 

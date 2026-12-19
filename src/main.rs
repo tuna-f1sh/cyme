@@ -89,6 +89,12 @@ struct Args {
     #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
     typec_blocks: Option<Vec<display::TypecBlocks>>,
 
+    /// Specify the blocks which will be displayed for each USB PD identity (partner SOP, cable SOP') of a Type-C port with --verbose when grouping by port, and in what order. Supply arg multiple times or csv to specify multiple blocks.
+    ///
+    /// [default: address,vendor-id,product-id,bcd-device,pd-revision,product-type,capabilities]
+    #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
+    pd_blocks: Option<Vec<display::PdBlocks>>,
+
     /// Specify the blocks which will be displayed for each configuration and in what order. Supply arg multiple times or csv to specify multiple blocks.
     ///
     /// [default: number,icon-attributes,max-power,name]
@@ -729,6 +735,11 @@ fn merge_blocks(config: &Config, args: &Args, settings: &mut display::PrintSetti
     if let Some(blocks) = &args.typec_blocks {
         settings.typec_blocks =
             Some(block_op.new_or_op(config.typec_blocks.to_owned(), blocks, settings.more)?);
+    }
+
+    if let Some(blocks) = &args.pd_blocks {
+        settings.pd_blocks =
+            Some(block_op.new_or_op(config.pd_blocks.to_owned(), blocks, settings.more)?);
     }
 
     if let Some(blocks) = &args.config_blocks {

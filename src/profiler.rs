@@ -880,7 +880,7 @@ pub fn get_spusb_with_extra() -> Result<SystemProfile> {
 /// Profile the USB Type-C connectors on the system, including partner and cable identity where available
 ///
 /// Returns `None` if unsupported on the platform or profiling failed (logged). Called by the profilers when [`ProfileDepth::includes_extra`] to fill [`SystemProfile::typec_ports`].
-pub fn get_typec_ports() -> Option<Vec<usb::TypeCPort>> {
+pub fn get_typec_ports() -> Option<Vec<usb::TypecPort>> {
     #[cfg(target_os = "macos")]
     {
         macos::typec::get_typec_ports()

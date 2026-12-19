@@ -148,6 +148,36 @@ impl PdIdentity {
     }
 }
 
+/// PD message address (Start Of Packet) an identity was received from
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum SopAddress {
+    /// Port partner
+    Sop,
+    /// Cable plug nearest the host (e-marker)
+    SopPrime,
+    /// Cable plug at the far end (active cables)
+    SopDoublePrime,
+}
+
+impl fmt::Display for SopAddress {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Sop => write!(f, "SOP"),
+            Self::SopPrime => write!(f, "SOP'"),
+            Self::SopDoublePrime => write!(f, "SOP''"),
+        }
+    }
+}
+
+/// A [`PdIdentity`] with the address it was received from, for display
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SopIdentity {
+    /// Address the identity was received from
+    pub address: SopAddress,
+    /// The identity
+    pub identity: PdIdentity,
+}
+
 /// ID Header SOP product type (UFP)
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UfpProductType {

@@ -1,6 +1,6 @@
 //! USB Type-C connector, port partner and cable data
 //!
-//! A [`TypeCPort`] is a physical connector on the host. It is not a USB device so sits alongside the USB device tree in [`crate::profiler::SystemProfile::typec_ports`] rather than within it. The link back to USB [`crate::profiler::Device`]s is [`TypeCPort::usb_ports`]: the root hub ports wired to the connector. Any device whose [`PortPath`] starts with one of these is downstream of the connector and therefore limited by its cable.
+//! A [`TypecPort`] is a physical connector on the host. It is not a USB device so sits alongside the USB device tree in [`crate::profiler::SystemProfile::typec_ports`] rather than within it. The link back to USB [`crate::profiler::Device`]s is [`TypecPort::usb_ports`]: the root hub ports wired to the connector. Any device whose [`PortPath`] starts with one of these is downstream of the connector and therefore limited by its cable.
 //!
 //! The model is platform neutral and based on USB Type-C/PD concepts. Platform backends fill what they can so all fields are optional:
 //!
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_with::{serde_as, skip_serializing_none, DisplayFromStr};
 use std::fmt;
 
-use super::pd::{CableProductType, PdIdentity};
+use super::pd::{CableProductType, PdIdentity, SopAddress, SopIdentity};
 use super::PortPath;
 
 /// USB data role of a Type-C port
@@ -73,7 +73,7 @@ impl fmt::Display for Orientation {
 /// Data transport or alternate mode a Type-C port can carry
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum TypeCMode {
+pub enum TypecMode {
     /// USB 2.0
     Usb2,
     /// USB 3.x SuperSpeed
@@ -86,7 +86,7 @@ pub enum TypeCMode {
     Other(String),
 }
 
-impl fmt::Display for TypeCMode {
+impl fmt::Display for TypecMode {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Usb2 => write!(f, "USB2"),
@@ -123,7 +123,7 @@ impl fmt::Display for CableType {
 /// Device connected to the far end of a Type-C port
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TypeCPartner {
+pub struct TypecPartner {
     /// PD Discover Identity (SOP) response
     pub identity: Option<PdIdentity>,
 }
@@ -131,7 +131,7 @@ pub struct TypeCPartner {
 /// Cable connected to a Type-C port
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TypeCCable {
+pub struct TypecCable {
     /// Cable type as reported by the port controller
     #[serde(rename = "type")]
     pub cable_type: Option<CableType>,
@@ -139,7 +139,7 @@ pub struct TypeCCable {
     pub identity: Option<PdIdentity>,
 }
 
-impl TypeCCable {
+impl TypecCable {
     /// Electronically marked: has responded to SOP' Discover Identity
     pub fn is_emarked(&self) -> bool {
         self.identity.is_some()
@@ -162,8 +162,8 @@ impl TypeCCable {
     /// Short one line summary: type, then e-marker capabilities if marked
     ///
     /// ```
-    /// use cyme::usb::{pd::PdIdentity, typec::{TypeCCable, CableType}};
-    /// let cable = TypeCCable {
+    /// use cyme::usb::{pd::PdIdentity, typec::{TypecCable, CableType}};
+    /// let cable = TypecCable {
     ///     cable_type: Some(CableType::Active),
     ///     identity: PdIdentity::from_vdos(&[0x240020c2, 0, 0x00040010, 0x21085858], Some(2)),
     /// };
@@ -193,7 +193,7 @@ impl TypeCCable {
 #[serde_as]
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TypeCPort {
+pub struct TypecPort {
     /// Connector name, eg. 'Port-USB-C@1' (macOS) or 'port0' (Linux)
     pub name: String,
     /// Connector number as numbered by the platform
@@ -208,14 +208,14 @@ pub struct TypeCPort {
     pub orientation: Option<Orientation>,
     /// Modes the host side of the port supports
     #[serde(default)]
-    pub supported_modes: Vec<TypeCMode>,
+    pub supported_modes: Vec<TypecMode>,
     /// Modes currently active
     #[serde(default)]
-    pub active_modes: Vec<TypeCMode>,
+    pub active_modes: Vec<TypecMode>,
     /// Port partner, if connected and detected
-    pub partner: Option<TypeCPartner>,
+    pub partner: Option<TypecPartner>,
     /// Cable, if connected and detected
-    pub cable: Option<TypeCCable>,
+    pub cable: Option<TypecCable>,
     /// Root hub ports wired to this connector; the link to [`crate::profiler::Device`]s in the USB tree. Typically one USB 2.0 and one USB 3.x port, which may be on different buses
     #[serde(default)]
     #[serde_as(as = "Vec<DisplayFromStr>")]
@@ -227,12 +227,12 @@ pub struct TypeCPort {
     pub path: Option<String>,
 }
 
-impl TypeCPort {
+impl TypecPort {
     /// Whether a device at `port_path` is connected via this port: its path starts at one of [`Self::usb_ports`] or it is on one of [`Self::tunnelled_buses`]
     ///
     /// ```
-    /// use cyme::usb::{PortPath, typec::TypeCPort};
-    /// let port = TypeCPort {
+    /// use cyme::usb::{PortPath, typec::TypecPort};
+    /// let port = TypecPort {
     ///     usb_ports: vec![PortPath::new(0, vec![1]), PortPath::new(0, vec![2])],
     ///     ..Default::default()
     /// };
@@ -243,7 +243,7 @@ impl TypeCPort {
     /// // root hub is not downstream
     /// assert!(!port.is_upstream_of(&PortPath::new(0, vec![])));
     ///
-    /// let tunnel = TypeCPort {
+    /// let tunnel = TypecPort {
     ///     tunnelled_buses: vec![32],
     ///     ..Default::default()
     /// };
@@ -261,11 +261,33 @@ impl TypeCPort {
         })
     }
 
+    /// PD identities received on the port: partner (SOP) then cable (SOP')
+    pub fn pd_identities(&self) -> Vec<SopIdentity> {
+        let partner = self
+            .partner
+            .as_ref()
+            .and_then(|p| p.identity.as_ref())
+            .map(|i| (SopAddress::Sop, i));
+        let cable = self
+            .cable
+            .as_ref()
+            .and_then(|c| c.identity.as_ref())
+            .map(|i| (SopAddress::SopPrime, i));
+        partner
+            .into_iter()
+            .chain(cable)
+            .map(|(address, identity)| SopIdentity {
+                address,
+                identity: identity.to_owned(),
+            })
+            .collect()
+    }
+
     /// Whether a device at `port_path` is directly at the other end of this port's cable: on one of [`Self::usb_ports`] rather than behind a hub or tunnelled. Only then does [`Self::cable`] describe the device's own connection
     ///
     /// ```
-    /// use cyme::usb::{PortPath, typec::TypeCPort};
-    /// let port = TypeCPort {
+    /// use cyme::usb::{PortPath, typec::TypecPort};
+    /// let port = TypecPort {
     ///     usb_ports: vec![PortPath::new(0, vec![1])],
     ///     tunnelled_buses: vec![32],
     ///     ..Default::default()
@@ -287,20 +309,20 @@ mod tests {
 
     #[test]
     fn test_usb_ports_serialize_as_strings() {
-        let port = TypeCPort {
+        let port = TypecPort {
             name: String::from("Port-USB-C@1"),
             usb_ports: vec![PortPath::new(0, vec![1]), PortPath::new(0, vec![2])],
             ..Default::default()
         };
         let json = serde_json::to_value(&port).unwrap();
         assert_eq!(json["usb_ports"], serde_json::json!(["0-1", "0-2"]));
-        let back: TypeCPort = serde_json::from_value(json).unwrap();
+        let back: TypecPort = serde_json::from_value(json).unwrap();
         assert_eq!(back, port);
     }
 
     #[test]
     fn test_cable_summary_without_emarker() {
-        let cable = TypeCCable {
+        let cable = TypecCable {
             cable_type: Some(CableType::Passive),
             identity: None,
         };
@@ -310,7 +332,7 @@ mod tests {
 
     #[test]
     fn test_mode_serialize() {
-        let modes = vec![TypeCMode::Usb3, TypeCMode::Other(String::from("PCIe"))];
+        let modes = vec![TypecMode::Usb3, TypecMode::Other(String::from("PCIe"))];
         assert_eq!(
             serde_json::to_string(&modes).unwrap(),
             r#"["usb3",{"other":"PCIe"}]"#
