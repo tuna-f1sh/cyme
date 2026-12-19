@@ -630,7 +630,7 @@ where
 
     /// Build the [`SystemProfile`] from the Profiler get_devices and get_root_hubs (for buses) functions
     fn get_spusb(&mut self, options: &ProfilerOptions) -> Result<SystemProfile> {
-        let mut spusb = SystemProfile { buses: Vec::new() };
+        let mut spusb = SystemProfile::default();
 
         if options.depth.includes_extra() {
             log::info!("Building SystemProfile using {self:?} with extra device data");
