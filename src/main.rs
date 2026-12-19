@@ -85,7 +85,7 @@ struct Args {
 
     /// Specify the blocks which will be displayed for each USB Type-C port when grouping by port and in what order. Supply arg multiple times or csv to specify multiple blocks.
     ///
-    /// [default: name,connected,active-modes,partner-vid-pid,partner-vendor,cable-type,cable-usb-speed,cable-current]
+    /// [default: connected,name,active-modes,partner-vid-pid,partner-vendor,cable-type,cable-usb-speed,cable-current]
     #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
     typec_blocks: Option<Vec<display::TypecBlocks>>,
 

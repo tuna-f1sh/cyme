@@ -69,6 +69,10 @@ pub enum Icon {
     Connected,
     /// Icon for disconnected state
     Disconnected,
+    /// Icon for USB Type-C port with something plugged in
+    PortConnected,
+    /// Icon for USB Type-C port with nothing plugged in
+    PortDisconnected,
 }
 
 impl FromStr for Icon {
@@ -97,6 +101,8 @@ impl FromStr for Icon {
                 "profiled" => Ok(Icon::Profiled),
                 "connected" => Ok(Icon::Connected),
                 "disconnected" => Ok(Icon::Disconnected),
+                "port-connected" => Ok(Icon::PortConnected),
+                "port-disconnected" => Ok(Icon::PortDisconnected),
                 "tree-hub-terminator" => Ok(Icon::TreeHubTerminator),
                 _ => Err(Error::new(
                     ErrorKind::Parsing,
@@ -340,6 +346,8 @@ pub static DEFAULT_ICONS: LazyLock<HashMap<Icon, &'static str>> = LazyLock::new(
         (Icon::Profiled, "\u{f041a}"),                 // 󰐚
         (Icon::Connected, "\u{f0c53}"),                // 󰱓
         (Icon::Disconnected, "\u{f015b}"),             // 󰅛
+        (Icon::PortConnected, "\u{f0318}"),            // 󰌘 md-lan_connect
+        (Icon::PortDisconnected, "\u{f0319}"),         // 󰌙 md-lan_disconnect
     ])
 });
 
@@ -576,6 +584,21 @@ impl IconTheme {
     }
 }
 
+impl IconTheme {
+    /// Get [`Icon::PortConnected`] or [`Icon::PortDisconnected`] for a USB Type-C port from user icons else default
+    pub fn get_port_connected_icon(&self, connected: bool) -> String {
+        let icon = if connected {
+            Icon::PortConnected
+        } else {
+            Icon::PortDisconnected
+        };
+        self.user
+            .as_ref()
+            .and_then(|u| u.get(&icon).cloned())
+            .unwrap_or(DEFAULT_ICONS.get(&icon).unwrap_or(&"").to_string())
+    }
+}
+
 /// Gets tree icon from [`static@DEFAULT_UTF8_TREE`] or [`static@DEFAULT_ASCII_TREE`] (depending on [`Encoding`]) as `String` with `unwrap` because should panic if missing from there
 pub fn get_default_tree_icon(i: &Icon, encoding: &Encoding) -> String {
     match encoding {
@@ -689,6 +712,21 @@ mod tests {
         );
         let item_ser = serde_json::to_string(&item).unwrap();
         assert_eq!(item_ser, r#"["classifier-sub-protocol#03:01:0a","K"]"#);
+    }
+
+    #[test]
+    fn test_port_connected_icon_round_trip() {
+        for icon in [Icon::PortConnected, Icon::PortDisconnected] {
+            assert_eq!(Icon::from_str(&icon.to_string()).unwrap(), icon);
+        }
+        assert_eq!(Icon::PortConnected.to_string(), "port-connected");
+
+        let theme = IconTheme {
+            user: Some(HashMap::from([(Icon::PortConnected, "C".into())])),
+            ..Default::default()
+        };
+        assert_eq!(theme.get_port_connected_icon(true), "C");
+        assert_eq!(theme.get_port_connected_icon(false), "\u{f0319}");
     }
 
     #[test]

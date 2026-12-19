@@ -386,7 +386,7 @@ pub enum TypecBlocks {
     Name,
     /// Connector number as numbered by the platform
     Number,
-    /// Something is plugged in
+    /// Icon for whether something is plugged in: port-connected/port-disconnected icons else device/disconnected tree terminators
     Connected,
     /// Current USB data role
     DataRole,
@@ -3904,7 +3904,22 @@ impl TypecBlocks {
         match self {
             TypecBlocks::Name => Some(port.name.to_owned()),
             TypecBlocks::Number => port.number.map(|n| format!("{n:3}")),
-            TypecBlocks::Connected => Some(String::from(if port.connected { "yes" } else { "no" })),
+            TypecBlocks::Connected => Some(match settings.icons.as_ref() {
+                Some(i)
+                    if settings.encoding == Encoding::Glyphs
+                        && settings.icon_when != IconWhen::Never =>
+                {
+                    i.get_port_connected_icon(port.connected)
+                }
+                _ => icon::get_default_tree_icon(
+                    if port.connected {
+                        &icon::Icon::TreeDeviceTerminator
+                    } else {
+                        &icon::Icon::TreeDisconnectedTerminator
+                    },
+                    &settings.encoding,
+                ),
+            }),
             TypecBlocks::DataRole => port.data_role.map(|r| r.to_string()),
             TypecBlocks::PowerRole => port.power_role.map(|r| r.to_string()),
             TypecBlocks::Orientation => port.orientation.map(|o| o.to_string()),
@@ -3985,9 +4000,9 @@ impl Block<TypecBlocks, TypeCPort> for TypecBlocks {
     fn default_blocks(verbose: bool) -> Vec<Self> {
         if verbose {
             vec![
+                TypecBlocks::Connected,
                 TypecBlocks::Number,
                 TypecBlocks::Name,
-                TypecBlocks::Connected,
                 TypecBlocks::DataRole,
                 TypecBlocks::PowerRole,
                 TypecBlocks::Orientation,
@@ -4008,8 +4023,8 @@ impl Block<TypecBlocks, TypeCPort> for TypecBlocks {
             ]
         } else {
             vec![
-                TypecBlocks::Name,
                 TypecBlocks::Connected,
+                TypecBlocks::Name,
                 TypecBlocks::ActiveModes,
                 TypecBlocks::PartnerVidPid,
                 TypecBlocks::PartnerVendor,
@@ -4038,10 +4053,10 @@ impl Block<TypecBlocks, TypeCPort> for TypecBlocks {
         let c = match self {
             TypecBlocks::Name => ct.name,
             TypecBlocks::Number => ct.location,
-            TypecBlocks::Connected
-            | TypecBlocks::DataRole
-            | TypecBlocks::PowerRole
-            | TypecBlocks::Orientation => ct.attributes,
+            TypecBlocks::Connected => ct.icon,
+            TypecBlocks::DataRole | TypecBlocks::PowerRole | TypecBlocks::Orientation => {
+                ct.attributes
+            }
             TypecBlocks::SupportedModes
             | TypecBlocks::ActiveModes
             | TypecBlocks::PartnerCapabilities
@@ -4079,7 +4094,7 @@ impl Block<TypecBlocks, TypeCPort> for TypecBlocks {
         match self {
             TypecBlocks::Name => "Port",
             TypecBlocks::Number => "#",
-            TypecBlocks::Connected => "Conn",
+            TypecBlocks::Connected => ICON_HEADING,
             TypecBlocks::DataRole => "DRole",
             TypecBlocks::PowerRole => "PRole",
             TypecBlocks::Orientation => "Orient",
@@ -4113,6 +4128,7 @@ impl Block<TypecBlocks, TypeCPort> for TypecBlocks {
 
     fn block_length(&self) -> BlockLength {
         match self {
+            TypecBlocks::Connected => BlockLength::Fixed(1),
             TypecBlocks::Number => BlockLength::Fixed(3),
             TypecBlocks::PartnerVidPid | TypecBlocks::CableVidPid => BlockLength::Fixed(11),
             _ => BlockLength::Variable(self.heading().len()),
