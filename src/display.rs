@@ -19,6 +19,8 @@ use crate::error::Result;
 use crate::icon;
 use crate::profiler::{Bus, Device, DeviceFilter, SystemProfile};
 use crate::types::NumericalUnit;
+use crate::usb::pd::{DfpProductType, PdIdentity, UfpProductType};
+use crate::usb::TypeCPort;
 use crate::usb::{
     path::ConfigurationPath, path::DevicePath, path::EndpointPath, path::PortPath, BaseClass,
     ConfigAttributes, Configuration, DeviceExtra, Direction, Endpoint, Interface,
@@ -312,6 +314,10 @@ pub enum DeviceBlocks {
     SpeedMarketingLabel,
     /// Negotiated device speed as USB-IF recommended marketing label
     NegotiatedSpeedMarketingLabel,
+    /// USB Type-C connector the device is connected via
+    TypecPort,
+    /// Summary of the cable in the USB Type-C connector the device is connected via: type, e-marker USB signalling, current and voltage
+    TypecCable,
 }
 
 /// Info that can be printed about a [`Bus`]
@@ -354,6 +360,74 @@ pub enum BusBlocks {
     PciRevision,
     /// syspath style port path to bus, applicable to Linux only
     PortPath,
+}
+
+/// Info that can be printed about a [`TypeCPort`]: the connector, its partner and cable
+#[non_exhaustive]
+#[derive(
+    Debug,
+    Copy,
+    EnumIter,
+    VariantArray,
+    ValueEnum,
+    Display,
+    Eq,
+    PartialEq,
+    Ord,
+    PartialOrd,
+    Hash,
+    Clone,
+    Serialize,
+    Deserialize,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum TypecBlocks {
+    /// Connector name
+    Name,
+    /// Connector number as numbered by the platform
+    Number,
+    /// Something is plugged in
+    Connected,
+    /// Current USB data role
+    DataRole,
+    /// Current power role
+    PowerRole,
+    /// Plug orientation
+    Orientation,
+    /// Modes the host side of the port supports
+    SupportedModes,
+    /// Modes currently active
+    ActiveModes,
+    /// Partner PD identity VID:PID
+    PartnerVidPid,
+    /// Partner vendor name from USB IDs lookup of PD VID
+    PartnerVendor,
+    /// Partner PD product type
+    PartnerType,
+    /// Partner capabilities from PD UFP/DFP VDO
+    PartnerCapabilities,
+    /// Partner PD revision
+    PartnerPdRevision,
+    /// Cable type: passive, active, optical
+    CableType,
+    /// Highest native USB data signalling supported by the cable e-marker
+    CableUsbSpeed,
+    /// Maximum VBUS current of the cable e-marker
+    CableCurrent,
+    /// Maximum VBUS voltage of the cable e-marker
+    CableVoltage,
+    /// Cable e-marker PD identity VID:PID
+    CableVidPid,
+    /// Cable vendor name from USB IDs lookup of PD VID
+    CableVendor,
+    /// Cable e-marker PD revision
+    CablePdRevision,
+    /// Root hub ports wired to the connector
+    UsbPorts,
+    /// USB buses tunnelled through the connector
+    TunnelledBuses,
+    /// Platform path to the port
+    Path,
 }
 
 /// Info that can be printed about a [`Configuration`]
@@ -529,6 +603,7 @@ impl BlockLength {
 pub trait BlockEnum: Eq + Hash + VariantArray + ValueEnum {}
 impl BlockEnum for DeviceBlocks {}
 impl BlockEnum for BusBlocks {}
+impl BlockEnum for TypecBlocks {}
 impl BlockEnum for ConfigurationBlocks {}
 impl BlockEnum for InterfaceBlocks {}
 impl BlockEnum for EndpointBlocks {}
@@ -921,6 +996,20 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
                 })
                 .max()
                 .unwrap_or(0),
+            DeviceBlocks::TypecPort => d
+                .iter()
+                .flat_map(|d| d.typec_port().map(|p| p.name.width()))
+                .max()
+                .unwrap_or(0),
+            DeviceBlocks::TypecCable => d
+                .iter()
+                .flat_map(|d| {
+                    d.typec_port()
+                        .and_then(|p| p.cable.as_ref())
+                        .map(|c| c.summary().len())
+                })
+                .max()
+                .unwrap_or(0),
             _ => self.block_length().len(),
         }
     }
@@ -994,6 +1083,18 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
                 ),
                 None => format!("{:pad$}", "-", pad = pad.get(self).unwrap_or(&0)),
             }),
+            DeviceBlocks::TypecPort => Some(format!(
+                "{:pad$}",
+                d.typec_port().map_or("-", |p| p.name.as_str()),
+                pad = pad.get(self).unwrap_or(&0)
+            )),
+            DeviceBlocks::TypecCable => Some(format!(
+                "{:pad$}",
+                d.typec_port()
+                    .and_then(|p| p.cable.as_ref())
+                    .map_or(String::from("-"), |c| c.summary()),
+                pad = pad.get(self).unwrap_or(&0)
+            )),
             DeviceBlocks::Icon => settings.icons.as_ref().map(|i| i.get_device_icon(d)),
             DeviceBlocks::VendorId => Some(match d.vendor_id {
                 Some(v) => Self::format_base_u16(v, settings),
@@ -1163,9 +1264,10 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
             DeviceBlocks::Icon | DeviceBlocks::EventIcon => {
                 ct.icon.map_or(s.normal(), |c| s.color(c))
             }
-            DeviceBlocks::PortPath | DeviceBlocks::SysPath => {
+            DeviceBlocks::PortPath | DeviceBlocks::SysPath | DeviceBlocks::TypecPort => {
                 ct.path.map_or(s.normal(), |c| s.color(c))
             }
+            DeviceBlocks::TypecCable => ct.speed.map_or(s.normal(), |c| s.color(c)),
             DeviceBlocks::VendorId | DeviceBlocks::VidPid => {
                 ct.vid.map_or(s.normal(), |c| s.color(c))
             }
@@ -1245,6 +1347,8 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
             DeviceBlocks::Icon => ICON_HEADING,
             DeviceBlocks::EventIcon => "E",
             DeviceBlocks::LastEvent => "Event",
+            DeviceBlocks::TypecPort => "TCPort",
+            DeviceBlocks::TypecCable => "TCCable",
         }
     }
 
@@ -2073,6 +2177,8 @@ pub enum Group {
     NoGroup,
     /// Group into buses with bus info as heading - like a flat tree
     Bus,
+    /// Group into the USB Type-C port devices are connected via, with port info as heading
+    TypecPort,
 }
 
 /// Options for [`PrintSettings`] mask_serials
@@ -2131,6 +2237,8 @@ pub struct PrintSettings {
     pub device_blocks: Option<Vec<DeviceBlocks>>,
     /// [`BusBlocks`] to use for printing
     pub bus_blocks: Option<Vec<BusBlocks>>,
+    /// [`TypecBlocks`] to use for printing
+    pub typec_blocks: Option<Vec<TypecBlocks>>,
     /// [`ConfigurationBlocks`] to use for printing
     pub config_blocks: Option<Vec<ConfigurationBlocks>>,
     /// [`InterfaceBlocks`] to use for printing
@@ -3708,6 +3816,8 @@ pub fn prepare(
     // if not printing tree, hard flatten now before filtering as filter will retain non-matching parents with matching devices in tree
     // flattening now will also mean hubs will be removed when listing if `hide_hubs` because they will appear empty and sorting will be in bus -> device order rather than tree position
     log::debug!("Running prepare pre-printing");
+    sp_usb.link_typec_ports();
+
     if !settings.tree && !matches!(settings.print_mode, PrintMode::Dynamic) {
         log::debug!("Flattening SPUSBDataType");
         sp_usb.into_flattened();
@@ -3759,7 +3869,18 @@ pub fn print(sp_usb: &SystemProfile, settings: &PrintSettings) {
         ColorWhen::Auto => colored::control::unset_override(),
     }
 
-    if settings.tree || settings.group_devices == Group::Bus {
+    if settings.group_devices == Group::TypecPort && !settings.tree {
+        let empty = Vec::new();
+        let ports = sp_usb.typec_ports.as_ref().unwrap_or(&empty);
+        if sp_usb.typec_ports.is_none() {
+            log::warn!("USB Type-C port information is not available on this system");
+        }
+        if settings.json {
+            println!("{}", serde_json::to_string_pretty(ports).unwrap());
+        } else {
+            dw.print_typec_grouped(ports, &sp_usb.flattened_devices(), settings);
+        }
+    } else if settings.tree || settings.group_devices == Group::Bus {
         if settings.json {
             println!("{}", serde_json::to_string_pretty(&sp_usb).unwrap());
         } else {
@@ -3773,6 +3894,399 @@ pub fn print(sp_usb: &SystemProfile, settings: &PrintSettings) {
             println!("{}", serde_json::to_string_pretty(&devs).unwrap());
         } else {
             dw.print_flattened_devices(&devs, settings);
+        }
+    }
+}
+
+impl TypecBlocks {
+    /// Unpadded value for the block; `None` if not available for the port
+    fn value(&self, port: &TypeCPort, settings: &PrintSettings) -> Option<String> {
+        let partner = port.partner.as_ref().and_then(|p| p.identity.as_ref());
+        let cable = port.cable.as_ref();
+        let cable_id = cable.and_then(|c| c.identity.as_ref());
+        let cable_vdo = cable_id.and_then(|i| i.cable());
+        let join = |v: Vec<String>| (!v.is_empty()).then(|| v.join(" "));
+
+        match self {
+            TypecBlocks::Name => Some(port.name.to_owned()),
+            TypecBlocks::Number => port.number.map(|n| format!("{n:3}")),
+            TypecBlocks::Connected => Some(String::from(if port.connected { "yes" } else { "no" })),
+            TypecBlocks::DataRole => port.data_role.map(|r| r.to_string()),
+            TypecBlocks::PowerRole => port.power_role.map(|r| r.to_string()),
+            TypecBlocks::Orientation => port.orientation.map(|o| o.to_string()),
+            TypecBlocks::SupportedModes => {
+                join(port.supported_modes.iter().map(|m| m.to_string()).collect())
+            }
+            TypecBlocks::ActiveModes => {
+                join(port.active_modes.iter().map(|m| m.to_string()).collect())
+            }
+            TypecBlocks::PartnerVidPid => partner.map(|id| {
+                DeviceBlocks::format_vidpid(Some(id.vendor_id()), Some(id.product_id()), settings)
+            }),
+            TypecBlocks::PartnerVendor => {
+                partner.and_then(|id| crate::lsusb::names::vendor(id.vendor_id()))
+            }
+            TypecBlocks::PartnerType => partner.and_then(|id| {
+                if id.ufp_product_type() != UfpProductType::Undefined {
+                    Some(id.ufp_product_type().to_string())
+                } else if id.dfp_product_type() != DfpProductType::Undefined {
+                    Some(id.dfp_product_type().to_string())
+                } else {
+                    None
+                }
+            }),
+            TypecBlocks::PartnerCapabilities => partner.and_then(|id| {
+                let caps = if let Some(ufp) = id.ufp_vdo() {
+                    vec![
+                        (ufp.usb2(), "USB2"),
+                        (ufp.usb3(), "USB3"),
+                        (ufp.usb4(), "USB4"),
+                        (ufp.tbt3(), "TBT3"),
+                        (ufp.billboard(), "billboard"),
+                    ]
+                } else if let Some(dfp) = id.dfp_vdo() {
+                    vec![
+                        (dfp.usb2(), "USB2"),
+                        (dfp.usb3(), "USB3"),
+                        (dfp.usb4(), "USB4"),
+                    ]
+                } else {
+                    vec![]
+                };
+                join(
+                    caps.into_iter()
+                        .filter(|c| c.0)
+                        .map(|c| c.1.to_string())
+                        .collect(),
+                )
+            }),
+            TypecBlocks::PartnerPdRevision => partner
+                .and_then(|id| id.pd_revision)
+                .map(|r| format!("PD{r}")),
+            TypecBlocks::CableType => cable.and_then(|c| c.cable_type()).map(|t| t.to_string()),
+            TypecBlocks::CableUsbSpeed => cable_vdo.map(|c| c.usb_signalling().to_string()),
+            TypecBlocks::CableCurrent => cable_vdo
+                .and_then(|c| c.max_current_ma())
+                .map(|ma| format!("{} A", ma / 1000)),
+            TypecBlocks::CableVoltage => cable_vdo.map(|c| format!("{} V", c.max_voltage_v())),
+            TypecBlocks::CableVidPid => cable_id.map(|id| {
+                DeviceBlocks::format_vidpid(Some(id.vendor_id()), Some(id.product_id()), settings)
+            }),
+            TypecBlocks::CableVendor => {
+                cable_id.and_then(|id| crate::lsusb::names::vendor(id.vendor_id()))
+            }
+            TypecBlocks::CablePdRevision => cable_id
+                .and_then(|id| id.pd_revision)
+                .map(|r| format!("PD{r}")),
+            TypecBlocks::UsbPorts => join(port.usb_ports.iter().map(|p| p.to_string()).collect()),
+            TypecBlocks::TunnelledBuses => {
+                join(port.tunnelled_buses.iter().map(|b| b.to_string()).collect())
+            }
+            TypecBlocks::Path => port.path.to_owned(),
+        }
+    }
+}
+
+impl Block<TypecBlocks, TypeCPort> for TypecBlocks {
+    fn default_blocks(verbose: bool) -> Vec<Self> {
+        if verbose {
+            vec![
+                TypecBlocks::Number,
+                TypecBlocks::Name,
+                TypecBlocks::Connected,
+                TypecBlocks::DataRole,
+                TypecBlocks::PowerRole,
+                TypecBlocks::Orientation,
+                TypecBlocks::SupportedModes,
+                TypecBlocks::ActiveModes,
+                TypecBlocks::PartnerVidPid,
+                TypecBlocks::PartnerVendor,
+                TypecBlocks::PartnerType,
+                TypecBlocks::PartnerCapabilities,
+                TypecBlocks::CableType,
+                TypecBlocks::CableUsbSpeed,
+                TypecBlocks::CableCurrent,
+                TypecBlocks::CableVoltage,
+                TypecBlocks::CableVidPid,
+                TypecBlocks::CableVendor,
+                TypecBlocks::UsbPorts,
+                TypecBlocks::TunnelledBuses,
+            ]
+        } else {
+            vec![
+                TypecBlocks::Name,
+                TypecBlocks::Connected,
+                TypecBlocks::ActiveModes,
+                TypecBlocks::PartnerVidPid,
+                TypecBlocks::PartnerVendor,
+                TypecBlocks::CableType,
+                TypecBlocks::CableUsbSpeed,
+                TypecBlocks::CableCurrent,
+            ]
+        }
+    }
+
+    fn len(&self, d: &[&TypeCPort]) -> usize {
+        let settings = PrintSettings::default();
+        d.iter()
+            .flat_map(|p| self.value(p, &settings).map(|v| v.width()))
+            .max()
+            .unwrap_or(0)
+    }
+
+    fn generate_padding(d: &[&TypeCPort]) -> HashMap<Self, usize> {
+        TypecBlocks::iter()
+            .map(|b| (b, cmp::max(b.heading().len(), b.len(d))))
+            .collect()
+    }
+
+    fn colour(&self, s: &str, ct: &colour::ColourTheme) -> ColoredString {
+        let c = match self {
+            TypecBlocks::Name => ct.name,
+            TypecBlocks::Number => ct.location,
+            TypecBlocks::Connected
+            | TypecBlocks::DataRole
+            | TypecBlocks::PowerRole
+            | TypecBlocks::Orientation => ct.attributes,
+            TypecBlocks::SupportedModes
+            | TypecBlocks::ActiveModes
+            | TypecBlocks::PartnerCapabilities
+            | TypecBlocks::CableUsbSpeed => ct.speed,
+            TypecBlocks::PartnerVidPid | TypecBlocks::CableVidPid => ct.vid,
+            TypecBlocks::PartnerVendor | TypecBlocks::CableVendor => ct.manufacturer,
+            TypecBlocks::PartnerType | TypecBlocks::CableType => ct.class_code,
+            TypecBlocks::PartnerPdRevision | TypecBlocks::CablePdRevision => ct.number,
+            TypecBlocks::CableCurrent | TypecBlocks::CableVoltage => ct.power,
+            TypecBlocks::UsbPorts | TypecBlocks::TunnelledBuses | TypecBlocks::Path => ct.path,
+        };
+        c.map_or(s.normal(), |c| s.color(c))
+    }
+
+    fn format_value(
+        &self,
+        port: &TypeCPort,
+        pad: &HashMap<Self, usize>,
+        settings: &PrintSettings,
+    ) -> Option<String> {
+        let pad = *pad.get(self).unwrap_or(&0);
+        Some(match self.value(port, settings) {
+            Some(v) => format!("{v:pad$}"),
+            None if matches!(self, TypecBlocks::PartnerVidPid | TypecBlocks::CableVidPid) => {
+                DeviceBlocks::format_vidpid(None, None, settings)
+            }
+            None => match self.block_length() {
+                BlockLength::Fixed(l) => format!("{:>l$}", "-"),
+                BlockLength::Variable(_) => format!("{:pad$}", "-"),
+            },
+        })
+    }
+
+    fn heading(&self) -> &str {
+        match self {
+            TypecBlocks::Name => "Port",
+            TypecBlocks::Number => "#",
+            TypecBlocks::Connected => "Conn",
+            TypecBlocks::DataRole => "DRole",
+            TypecBlocks::PowerRole => "PRole",
+            TypecBlocks::Orientation => "Orient",
+            TypecBlocks::SupportedModes => "Modes",
+            TypecBlocks::ActiveModes => "Active",
+            TypecBlocks::PartnerVidPid => "Partner ID",
+            TypecBlocks::PartnerVendor => "PVendor",
+            TypecBlocks::PartnerType => "PType",
+            TypecBlocks::PartnerCapabilities => "PCaps",
+            TypecBlocks::PartnerPdRevision => "PPD",
+            TypecBlocks::CableType => "Cable",
+            TypecBlocks::CableUsbSpeed => "CUSB",
+            TypecBlocks::CableCurrent => "CCur",
+            TypecBlocks::CableVoltage => "CVolt",
+            TypecBlocks::CableVidPid => "Cable ID",
+            TypecBlocks::CableVendor => "CVendor",
+            TypecBlocks::CablePdRevision => "CPD",
+            TypecBlocks::UsbPorts => "USB",
+            TypecBlocks::TunnelledBuses => "Tunnel",
+            TypecBlocks::Path => "Path",
+        }
+    }
+
+    fn heading_padded(&self, pad: &HashMap<Self, usize>) -> String {
+        format!(
+            "{:^pad$}",
+            self.heading(),
+            pad = pad.get(self).unwrap_or(&0)
+        )
+    }
+
+    fn block_length(&self) -> BlockLength {
+        match self {
+            TypecBlocks::Number => BlockLength::Fixed(3),
+            TypecBlocks::PartnerVidPid | TypecBlocks::CableVidPid => BlockLength::Fixed(11),
+            _ => BlockLength::Variable(self.heading().len()),
+        }
+    }
+}
+
+/// Indented lines of decoded PD identity detail for a port, shown with verbosity
+fn typec_detail_lines(port: &TypeCPort) -> Vec<String> {
+    fn identity(id: &PdIdentity) -> String {
+        let mut flags = Vec::new();
+        if id.usb_host_capable() {
+            flags.push(String::from("USB host"));
+        }
+        if id.usb_device_capable() {
+            flags.push(String::from("USB device"));
+        }
+        if id.modal_operation() {
+            flags.push(String::from("alt modes"));
+        }
+        if let Some(xid) = id.xid() {
+            flags.push(format!("XID {xid:#x}"));
+        }
+        if let Some(r) = id.pd_revision {
+            flags.push(format!("PD{r}"));
+        }
+        let vdos = [id.id_header, id.cert_stat, id.product]
+            .iter()
+            .chain(id.product_type_vdos.iter())
+            .map(|v| format!("{v:08x}"))
+            .join(" ");
+        flags.push(format!("VDOs {vdos}"));
+        flags.join(", ")
+    }
+
+    let mut lines = Vec::new();
+    if let Some(id) = port.partner.as_ref().and_then(|p| p.identity.as_ref()) {
+        lines.push(format!("partner: {}", identity(id)));
+    }
+    if let Some(id) = port.cable.as_ref().and_then(|c| c.identity.as_ref()) {
+        if let Some(c) = id.cable() {
+            let mut detail = vec![
+                format!("{} V", c.max_voltage_v()),
+                format!("plug {}", c.plug()),
+                format!("latency {}", c.latency()),
+                format!("hw {} fw {}", c.hw_version(), c.fw_version()),
+            ];
+            if c.epr_capable() {
+                detail.push(String::from("EPR"));
+            }
+            if let Some(usb4) = c.usb4() {
+                detail.push(format!("USB4 {}", if usb4 { "yes" } else { "no" }));
+            }
+            if let Some(lanes) = c.lanes() {
+                detail.push(format!("{lanes} lane(s)"));
+            }
+            if let Some(true) = c.retimer() {
+                detail.push(String::from("re-timer"));
+            }
+            lines.push(format!("cable: {}", detail.join(", ")));
+        }
+        lines.push(format!("e-marker: {}", identity(id)));
+    }
+    if let Some(path) = port.path.as_ref() {
+        lines.push(format!("path: {path}"));
+    }
+    lines
+}
+
+impl<W: Write> DisplayWriter<W> {
+    /// Print [`Device`]s grouped by the [`TypeCPort`] they are connected via, with the port line rendered from [`TypecBlocks`]. Devices not connected via a known port are printed last
+    ///
+    /// `devices` should be flattened and `sp_usb` should have been through [`prepare`]
+    pub fn print_typec_grouped(
+        &mut self,
+        ports: &[TypeCPort],
+        devices: &[&Device],
+        settings: &PrintSettings,
+    ) {
+        let mut tb = settings.typec_blocks.to_owned().unwrap_or(
+            Block::<TypecBlocks, TypeCPort>::default_blocks(settings.more),
+        );
+        if settings.icons.is_none() {
+            tb.retain(|b| !b.is_icon());
+        }
+
+        let mut pad: HashMap<TypecBlocks, usize> = if !settings.no_padding {
+            TypecBlocks::generate_padding(&ports.iter().collect::<Vec<_>>())
+        } else {
+            HashMap::new()
+        };
+        pad.retain(|k, _| tb.contains(k));
+
+        let max_variable_string_len: Option<usize> = if settings.auto_width {
+            let mut variable_lens = pad.clone();
+            variable_lens.retain(|k, _| k.value_is_variable_length());
+            auto_max_string_len(&tb, 0, &variable_lens.into_values().collect(), settings)
+                .or(settings.max_variable_string_len)
+        } else {
+            settings.max_variable_string_len
+        };
+        if let Some(ml) = max_variable_string_len.as_ref() {
+            for (k, v) in pad.iter_mut() {
+                if k.value_is_variable_length() {
+                    *v = cmp::min(*v, *ml);
+                }
+            }
+        }
+
+        for (i, port) in ports.iter().enumerate() {
+            if i > 0 {
+                self.println("", LineItem::None).unwrap();
+            }
+            if settings.headings {
+                let heading = render_heading(&tb, &pad, max_variable_string_len).join(" ");
+                self.println(format!("{}", heading.bold().underline()), LineItem::None)
+                    .unwrap();
+            }
+            let line_style = if port.connected {
+                LineStyle::Normal
+            } else {
+                LineStyle::Dimmed
+            };
+            self.println(
+                render_value(
+                    port,
+                    &tb,
+                    &pad,
+                    settings,
+                    max_variable_string_len,
+                    line_style,
+                )
+                .join(" "),
+                LineItem::None,
+            )
+            .unwrap();
+
+            if settings.verbosity >= 1 {
+                for line in typec_detail_lines(port) {
+                    self.println(format!("  {line}"), LineItem::None).unwrap();
+                }
+            }
+
+            let port_devices: Vec<&Device> = devices
+                .iter()
+                .filter(|d| port.is_upstream_of(&d.port_path()))
+                .copied()
+                .collect();
+            if !port_devices.is_empty() {
+                self.print_flattened_devices(&port_devices, settings);
+            }
+        }
+
+        let other: Vec<&Device> = devices
+            .iter()
+            .filter(|d| !ports.iter().any(|p| p.is_upstream_of(&d.port_path())))
+            .copied()
+            .collect();
+        if !other.is_empty() {
+            if !ports.is_empty() {
+                self.println("", LineItem::None).unwrap();
+            }
+            self.println(
+                format!("{}", "Not connected via a known Type-C port".bold()),
+                LineItem::None,
+            )
+            .unwrap();
+            self.print_flattened_devices(&other, settings);
         }
     }
 }

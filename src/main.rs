@@ -83,6 +83,12 @@ struct Args {
     #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
     bus_blocks: Option<Vec<display::BusBlocks>>,
 
+    /// Specify the blocks which will be displayed for each USB Type-C port when grouping by port and in what order. Supply arg multiple times or csv to specify multiple blocks.
+    ///
+    /// [default: name,connected,active-modes,partner-vid-pid,partner-vendor,cable-type,cable-usb-speed,cable-current]
+    #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
+    typec_blocks: Option<Vec<display::TypecBlocks>>,
+
     /// Specify the blocks which will be displayed for each configuration and in what order. Supply arg multiple times or csv to specify multiple blocks.
     ///
     /// [default: number,icon-attributes,max-power,name]
@@ -227,6 +233,12 @@ struct Args {
     #[cfg(feature = "cli_generate")]
     #[arg(long, hide = true, exclusive = true)]
     gen: bool,
+
+    /// Show USB Type-C ports with the capabilities of the port, partner and cable, followed by the devices connected via each port
+    ///
+    /// Shortcut for '--group-devices typec-port'. Use with --json to output only the Type-C port data. Supported on macOS
+    #[arg(long, default_value_t = false)]
+    typec: bool,
 
     /// Use the system_profiler command on macOS to get USB data
     ///
@@ -714,6 +726,11 @@ fn merge_blocks(config: &Config, args: &Args, settings: &mut display::PrintSetti
             Some(block_op.new_or_op(config.bus_blocks.to_owned(), blocks, settings.more)?);
     }
 
+    if let Some(blocks) = &args.typec_blocks {
+        settings.typec_blocks =
+            Some(block_op.new_or_op(config.typec_blocks.to_owned(), blocks, settings.more)?);
+    }
+
     if let Some(blocks) = &args.config_blocks {
         settings.config_blocks =
             Some(block_op.new_or_op(settings.config_blocks.to_owned(), blocks, settings.more)?);
@@ -994,6 +1011,23 @@ fn cyme() -> Result<()> {
     let mut settings = config.print_settings();
     settings.terminal_size = terminal_size().map(|(w, h)| (w.0, h.0));
     merge_blocks(&config, &args, &mut settings)?;
+
+    // Type-C ports are only profiled with extra depth so get them if required for display
+    let typec_blocks = settings.device_blocks.as_ref().is_some_and(|b| {
+        b.iter().any(|b| {
+            matches!(
+                b,
+                display::DeviceBlocks::TypecPort | display::DeviceBlocks::TypecCable
+            )
+        })
+    });
+    if args.typec {
+        settings.group_devices = display::Group::TypecPort;
+    }
+    let typec_group = settings.group_devices == display::Group::TypecPort;
+    if (typec_group || typec_blocks) && spusb.typec_ports.is_none() && args.from_json.is_none() {
+        spusb.typec_ports = profiler::get_typec_ports();
+    }
 
     log::trace!("Returned system_profiler data\n\r{spusb:#?}");
 

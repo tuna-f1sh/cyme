@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- typec: USB Type-C port, partner and cable profiling into `SystemProfile::typec_ports`, linked to devices via the root hub ports wired to each connector. macOS only for now using IOKit ([#121](https://github.com/tuna-f1sh/cyme/issues/121)).
+- typec: USB PD Discover Identity VDO decoding for partners and cable e-markers: product type, USB signalling, current, voltage and more ([#121](https://github.com/tuna-f1sh/cyme/issues/121)).
+- display: `--group-devices typec-port` to group devices by the Type-C port they are connected via, with a port line of `TypecBlocks` (`--typec-blocks` arg and `typec-blocks` config key) for port, partner and cable capabilities. `--typec` is a shortcut. ([#121](https://github.com/tuna-f1sh/cyme/issues/121)).
+- display: `typec-port` and `typec-cable` device blocks ([#121](https://github.com/tuna-f1sh/cyme/issues/121)).
+
 ## [3.1.0] - 2026-12-11
 
 ### Fixed
