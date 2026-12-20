@@ -5,7 +5,7 @@
 //! The model is platform neutral and based on USB Type-C/PD concepts. Platform backends fill what they can so all fields are optional:
 //!
 //! * macOS: IOKit `AppleHPMInterfaceType*`/`AppleTCControllerType*` port services, `IOPortTransportComponentCCUSBPDSOP*` identity services and `UsbIOPort` on XHCI root ports for the link.
-//! * Linux (planned): `/sys/class/typec` with `usbN-portM` port-mapper links.
+//! * Linux: `/sys/class/typec` identity and alt mode attributes with `usbN-portM` port-mapper links.
 use serde::{Deserialize, Serialize};
 use serde_with::{serde_as, skip_serializing_none, DisplayFromStr};
 use std::fmt;

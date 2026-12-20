@@ -33,6 +33,8 @@ pub use types::*;
 
 #[cfg(feature = "libusb")]
 pub mod libusb;
+#[cfg(any(target_os = "linux", test))]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(feature = "nusb")]
@@ -888,7 +890,14 @@ pub fn get_typec_ports() -> Option<Vec<usb::TypecPort>> {
             .ok()
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        linux::typec::get_typec_ports()
+            .map_err(|e| log::warn!("Failed to profile Type-C ports: {e}"))
+            .ok()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
         None
     }

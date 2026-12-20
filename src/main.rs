@@ -242,7 +242,7 @@ struct Args {
 
     /// Show USB Type-C ports with the capabilities of the port, partner and cable, followed by the devices connected via each port
     ///
-    /// Shortcut for '--group-devices typec-port'. Use with --json to output only the Type-C port data. Supported on macOS
+    /// Shortcut for '--group-devices typec-port'. Use with --json to output only the Type-C port data. Supported on macOS and Linux
     #[arg(long, default_value_t = false)]
     typec: bool,
 
