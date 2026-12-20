@@ -4082,6 +4082,8 @@ impl Block<TypecBlocks, TypecPort> for TypecBlocks {
             vec![
                 TypecBlocks::Connected,
                 TypecBlocks::Name,
+                TypecBlocks::DataRole,
+                TypecBlocks::PowerRole,
                 TypecBlocks::ActiveModes,
                 TypecBlocks::PartnerVidPid,
                 TypecBlocks::PartnerVendor,
@@ -4503,9 +4505,15 @@ impl<W: Write> DisplayWriter<W> {
         devices: &[&Device],
         settings: &PrintSettings,
     ) {
-        let mut tb = settings.typec_blocks.to_owned().unwrap_or(
-            Block::<TypecBlocks, TypecPort>::default_blocks(settings.more),
-        );
+        // what is available depends on the port driver rather than platform so drop default blocks no port has a value for
+        let mut tb = settings.typec_blocks.to_owned().unwrap_or_else(|| {
+            let mut tb = Block::<TypecBlocks, TypecPort>::default_blocks(settings.more);
+            tb.retain(|b| {
+                matches!(b, TypecBlocks::Connected | TypecBlocks::Name)
+                    || ports.iter().any(|p| b.value(p, settings).is_some())
+            });
+            tb
+        });
         if settings.icons.is_none() {
             tb.retain(|b| !b.is_icon());
         }
