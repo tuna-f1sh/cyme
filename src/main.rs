@@ -85,7 +85,7 @@ struct Args {
 
     /// Specify the blocks which will be displayed for each USB Type-C port when grouping by port and in what order. Supply arg multiple times or csv to specify multiple blocks.
     ///
-    /// [default: connected,name,data-role,power-role,active-modes,partner-vid-pid,partner-vendor,cable-type,cable-usb-speed,cable-current; blocks without a value for any port are hidden]
+    /// [default: connected,name,data-role,power-role,active-modes,partner-vid-pid,partner-vendor,cable-type,cable-usb-speed,cable-current]
     #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
     typec_blocks: Option<Vec<display::TypecBlocks>>,
 
@@ -1028,7 +1028,11 @@ fn cyme() -> Result<()> {
         b.iter().any(|b| {
             matches!(
                 b,
-                display::DeviceBlocks::TypecPort | display::DeviceBlocks::TypecCable
+                display::DeviceBlocks::TypecPort
+                    | display::DeviceBlocks::TypecCableType
+                    | display::DeviceBlocks::TypecCableSpeed
+                    | display::DeviceBlocks::TypecCableCurrent
+                    | display::DeviceBlocks::TypecCableVoltage
             )
         })
     });

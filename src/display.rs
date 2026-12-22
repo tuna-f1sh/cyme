@@ -316,8 +316,14 @@ pub enum DeviceBlocks {
     NegotiatedSpeedMarketingLabel,
     /// USB Type-C connector the device is connected via
     TypecPort,
-    /// Summary of the USB Type-C cable the device is directly connected by: type, e-marker USB signalling, current and voltage. Not shown for devices downstream of a hub or tunnel since the cable is not theirs
-    TypecCable,
+    /// Type of the USB Type-C cable the device is directly connected by: passive, active, optical. Typec cable blocks are not shown for devices downstream of a hub or tunnel since the cable is not theirs
+    TypecCableType,
+    /// Highest native USB data signalling of the cable e-marker the device is directly connected by
+    TypecCableSpeed,
+    /// Maximum VBUS current of the cable e-marker the device is directly connected by
+    TypecCableCurrent,
+    /// Maximum VBUS voltage of the cable e-marker the device is directly connected by
+    TypecCableVoltage,
 }
 
 /// Info that can be printed about a [`Bus`]
@@ -763,6 +769,23 @@ pub trait Block<B: BlockEnum, T> {
 }
 
 impl DeviceBlocks {
+    /// Value of a typec cable block for the cable `d` is directly connected by
+    fn typec_cable_value(&self, d: &Device) -> Option<String> {
+        let cable = d.typec_cable()?;
+        match self {
+            DeviceBlocks::TypecCableType => cable.cable_type().map(|t| t.to_string()),
+            DeviceBlocks::TypecCableSpeed => cable.vdo().map(|c| c.usb_signalling().to_string()),
+            DeviceBlocks::TypecCableCurrent => cable
+                .vdo()
+                .and_then(|c| c.max_current_ma())
+                .map(format_amps),
+            DeviceBlocks::TypecCableVoltage => {
+                cable.vdo().map(|c| format!("{} V", c.max_voltage_v()))
+            }
+            _ => None,
+        }
+    }
+
     /// Default `DeviceBlocks` for watch mode printing
     pub fn default_watch_blocks(verbose: bool, tree: bool) -> Vec<Self> {
         let mut blocks = if tree {
@@ -1056,9 +1079,12 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
                 .flat_map(|d| d.typec_port().map(|p| p.name.width()))
                 .max()
                 .unwrap_or(0),
-            DeviceBlocks::TypecCable => d
+            DeviceBlocks::TypecCableType
+            | DeviceBlocks::TypecCableSpeed
+            | DeviceBlocks::TypecCableCurrent
+            | DeviceBlocks::TypecCableVoltage => d
                 .iter()
-                .flat_map(|d| d.typec_cable().map(|c| c.summary().len()))
+                .flat_map(|d| self.typec_cable_value(d).map(|s| s.width()))
                 .max()
                 .unwrap_or(0),
             _ => self.block_length().len(),
@@ -1139,9 +1165,13 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
                 d.typec_port().map_or("-", |p| p.name.as_str()),
                 pad = pad.get(self).unwrap_or(&0)
             )),
-            DeviceBlocks::TypecCable => Some(format!(
+            DeviceBlocks::TypecCableType
+            | DeviceBlocks::TypecCableSpeed
+            | DeviceBlocks::TypecCableCurrent
+            | DeviceBlocks::TypecCableVoltage => Some(format!(
                 "{:pad$}",
-                d.typec_cable().map_or(String::from("-"), |c| c.summary()),
+                self.typec_cable_value(d)
+                    .unwrap_or_else(|| String::from("-")),
                 pad = pad.get(self).unwrap_or(&0)
             )),
             DeviceBlocks::Icon => settings.icons.as_ref().map(|i| i.get_device_icon(d)),
@@ -1316,7 +1346,11 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
             DeviceBlocks::PortPath | DeviceBlocks::SysPath | DeviceBlocks::TypecPort => {
                 ct.path.map_or(s.normal(), |c| s.color(c))
             }
-            DeviceBlocks::TypecCable => ct.speed.map_or(s.normal(), |c| s.color(c)),
+            DeviceBlocks::TypecCableType => ct.class_code.map_or(s.normal(), |c| s.color(c)),
+            DeviceBlocks::TypecCableSpeed => ct.speed.map_or(s.normal(), |c| s.color(c)),
+            DeviceBlocks::TypecCableCurrent | DeviceBlocks::TypecCableVoltage => {
+                ct.power.map_or(s.normal(), |c| s.color(c))
+            }
             DeviceBlocks::VendorId | DeviceBlocks::VidPid => {
                 ct.vid.map_or(s.normal(), |c| s.color(c))
             }
@@ -1397,7 +1431,10 @@ impl Block<DeviceBlocks, Device> for DeviceBlocks {
             DeviceBlocks::EventIcon => "E",
             DeviceBlocks::LastEvent => "Event",
             DeviceBlocks::TypecPort => "TCPort",
-            DeviceBlocks::TypecCable => "TCCable",
+            DeviceBlocks::TypecCableType => "TCCable",
+            DeviceBlocks::TypecCableSpeed => "TCUSB",
+            DeviceBlocks::TypecCableCurrent => "TCCur",
+            DeviceBlocks::TypecCableVoltage => "TCVolt",
         }
     }
 
@@ -3949,13 +3986,29 @@ pub fn print(sp_usb: &SystemProfile, settings: &PrintSettings) {
     }
 }
 
+/// Cable current in whole amps; e-markers only encode 3 A or 5 A
+fn format_amps(ma: u16) -> String {
+    format!("{} A", ma / 1000)
+}
+
+/// UFP else DFP product type of a partner identity
+fn partner_type(id: &crate::usb::pd::PdIdentity) -> Option<String> {
+    if id.ufp_product_type() != UfpProductType::Undefined {
+        Some(id.ufp_product_type().to_string())
+    } else if id.dfp_product_type() != DfpProductType::Undefined {
+        Some(id.dfp_product_type().to_string())
+    } else {
+        None
+    }
+}
+
 impl TypecBlocks {
     /// Unpadded value for the block; `None` if not available for the port
     fn value(&self, port: &TypecPort, settings: &PrintSettings) -> Option<String> {
         let partner = port.partner.as_ref().and_then(|p| p.identity.as_ref());
         let cable = port.cable.as_ref();
         let cable_id = cable.and_then(|c| c.identity.as_ref());
-        let cable_vdo = cable_id.and_then(|i| i.cable());
+        let cable_vdo = cable.and_then(|c| c.vdo());
         let join = |v: Vec<String>| (!v.is_empty()).then(|| v.join(" "));
 
         match self {
@@ -3992,15 +4045,7 @@ impl TypecBlocks {
             TypecBlocks::PartnerVendor => {
                 partner.and_then(|id| crate::lsusb::names::vendor(id.vendor_id()))
             }
-            TypecBlocks::PartnerType => partner.and_then(|id| {
-                if id.ufp_product_type() != UfpProductType::Undefined {
-                    Some(id.ufp_product_type().to_string())
-                } else if id.dfp_product_type() != DfpProductType::Undefined {
-                    Some(id.dfp_product_type().to_string())
-                } else {
-                    None
-                }
-            }),
+            TypecBlocks::PartnerType => partner.and_then(partner_type),
             TypecBlocks::PartnerCapabilities => partner.and_then(|id| {
                 let caps = if let Some(ufp) = id.ufp_vdo() {
                     vec![
@@ -4031,9 +4076,9 @@ impl TypecBlocks {
                 .map(|r| format!("PD{r}")),
             TypecBlocks::CableType => cable.and_then(|c| c.cable_type()).map(|t| t.to_string()),
             TypecBlocks::CableUsbSpeed => cable_vdo.map(|c| c.usb_signalling().to_string()),
-            TypecBlocks::CableCurrent => cable_vdo
-                .and_then(|c| c.max_current_ma())
-                .map(|ma| format!("{} A", ma / 1000)),
+            TypecBlocks::CableCurrent => {
+                cable_vdo.and_then(|c| c.max_current_ma()).map(format_amps)
+            }
             TypecBlocks::CableVoltage => cable_vdo.map(|c| format!("{} V", c.max_voltage_v())),
             TypecBlocks::CableVidPid => cable_id.map(|id| {
                 DeviceBlocks::format_vidpid(Some(id.vendor_id()), Some(id.product_id()), settings)
@@ -4505,15 +4550,9 @@ impl<W: Write> DisplayWriter<W> {
         devices: &[&Device],
         settings: &PrintSettings,
     ) {
-        // what is available depends on the port driver rather than platform so drop default blocks no port has a value for
-        let mut tb = settings.typec_blocks.to_owned().unwrap_or_else(|| {
-            let mut tb = Block::<TypecBlocks, TypecPort>::default_blocks(settings.more);
-            tb.retain(|b| {
-                matches!(b, TypecBlocks::Connected | TypecBlocks::Name)
-                    || ports.iter().any(|p| b.value(p, settings).is_some())
-            });
-            tb
-        });
+        let mut tb = settings.typec_blocks.to_owned().unwrap_or(
+            Block::<TypecBlocks, TypecPort>::default_blocks(settings.more),
+        );
         if settings.icons.is_none() {
             tb.retain(|b| !b.is_icon());
         }
@@ -4596,8 +4635,18 @@ impl<W: Write> DisplayWriter<W> {
             if !ports.is_empty() {
                 self.println("", LineItem::None).unwrap();
             }
+            // Device Tree platforms and some ACPI firmware do not describe which USB ports a connector is wired to
+            let unlinked = ports.iter().any(|p| p.connected)
+                && ports
+                    .iter()
+                    .all(|p| p.usb_ports.is_empty() && p.tunnelled_buses.is_empty());
+            let note = if unlinked {
+                " (platform does not link Type-C ports to USB ports)"
+            } else {
+                ""
+            };
             self.println(
-                format!("{}", "Not connected via a known Type-C port".bold()),
+                format!("{}{}", "Not linked to a Type-C port".bold(), note.dimmed()),
                 LineItem::None,
             )
             .unwrap();

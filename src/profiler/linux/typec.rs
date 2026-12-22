@@ -371,7 +371,9 @@ mod tests {
         assert_eq!(partner.pd_revision, Some(3));
         let cable = p0.cable.as_ref().unwrap();
         assert_eq!(cable.cable_type, Some(CableType::Passive));
-        assert_eq!(cable.summary(), "passive USB 3.2/USB4 Gen2 5A 20V");
+        let vdo = cable.vdo().unwrap();
+        assert_eq!(vdo.max_current_ma(), Some(5000));
+        assert_eq!(vdo.max_voltage_v(), 20);
 
         // UCSI with zeroed identities and no orientation
         let p1 = &ports[1];

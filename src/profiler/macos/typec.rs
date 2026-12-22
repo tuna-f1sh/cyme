@@ -321,14 +321,16 @@ fn read_port(service: &IoService) -> Option<TypecPort> {
             (_, Some(false)) => Some(CableType::Passive),
             _ => None,
         };
+        // only claim a cable when the controller reported something about it
+        let cable = (cable_type.is_some() || cable_id.is_some()).then_some(TypecCable {
+            cable_type,
+            identity: cable_id,
+        });
         (
             Some(TypecPartner {
                 identity: partner_id,
             }),
-            Some(TypecCable {
-                cable_type,
-                identity: cable_id,
-            }),
+            cable,
         )
     } else {
         (None, None)

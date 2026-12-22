@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_with::{serde_as, skip_serializing_none, DisplayFromStr};
 use std::fmt;
 
-use super::pd::{CableProductType, PdIdentity, SopAddress, SopIdentity};
+use super::pd::{CableProductType, CableVdo, PdIdentity, SopAddress, SopIdentity};
 use super::PortPath;
 
 /// USB data role of a Type-C port
@@ -140,7 +140,7 @@ pub struct TypecCable {
 }
 
 impl TypecCable {
-    /// Electronically marked: has responded to SOP' Discover Identity
+    /// E-marker identity was read: has responded to SOP' Discover Identity. `false` does not mean unmarked since UCSI and macOS before PD negotiation may not expose it
     pub fn is_emarked(&self) -> bool {
         self.identity.is_some()
     }
@@ -159,33 +159,20 @@ impl TypecCable {
         }
     }
 
-    /// Short one line summary: type, then e-marker capabilities if marked
+    /// Cable VDO decoded from the e-marker identity: USB signalling, current, voltage and more
     ///
     /// ```
     /// use cyme::usb::{pd::PdIdentity, typec::{TypecCable, CableType}};
     /// let cable = TypecCable {
-    ///     cable_type: Some(CableType::Active),
+    ///     cable_type: None,
     ///     identity: PdIdentity::from_vdos(&[0x240020c2, 0, 0x00040010, 0x21085858], Some(2)),
     /// };
-    /// assert_eq!(cable.summary(), "active USB 2.0 5A 20V");
+    /// assert_eq!(cable.cable_type(), Some(CableType::Active));
+    /// assert_eq!(cable.vdo().unwrap().max_current_ma(), Some(5000));
+    /// assert!(TypecCable::default().vdo().is_none());
     /// ```
-    pub fn summary(&self) -> String {
-        let mut parts = Vec::new();
-        if let Some(t) = self.cable_type() {
-            parts.push(t.to_string());
-        }
-        match self.identity.as_ref().and_then(|i| i.cable()) {
-            Some(c) => {
-                parts.push(c.usb_signalling().to_string());
-                if let Some(ma) = c.max_current_ma() {
-                    parts.push(format!("{}A", ma / 1000));
-                }
-                parts.push(format!("{}V", c.max_voltage_v()));
-            }
-            None if self.identity.is_none() => parts.push(String::from("no e-marker")),
-            None => {}
-        }
-        parts.join(" ")
+    pub fn vdo(&self) -> Option<CableVdo> {
+        self.identity.as_ref()?.cable()
     }
 }
 
@@ -321,13 +308,14 @@ mod tests {
     }
 
     #[test]
-    fn test_cable_summary_without_emarker() {
+    fn test_cable_without_emarker() {
         let cable = TypecCable {
             cable_type: Some(CableType::Passive),
             identity: None,
         };
         assert!(!cable.is_emarked());
-        assert_eq!(cable.summary(), "passive no e-marker");
+        assert_eq!(cable.cable_type(), Some(CableType::Passive));
+        assert!(cable.vdo().is_none());
     }
 
     #[test]
