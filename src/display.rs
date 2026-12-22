@@ -3960,9 +3960,6 @@ pub fn print(sp_usb: &SystemProfile, settings: &PrintSettings) {
     if settings.group_devices == Group::TypecPort && !settings.tree {
         let empty = Vec::new();
         let ports = sp_usb.typec_ports.as_ref().unwrap_or(&empty);
-        if sp_usb.typec_ports.is_none() {
-            log::warn!("USB Type-C port information is not available on this system");
-        }
         if settings.json {
             println!("{}", serde_json::to_string_pretty(ports).unwrap());
         } else {

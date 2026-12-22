@@ -139,6 +139,8 @@ struct Args {
 
     /// Group devices by value when listing
     ///
+    /// 'typec-port' shows each USB Type-C port with the capabilities of the port, partner and cable, followed by the devices connected via it; with --json only the Type-C port data is output. Supported on macOS and Linux. Not applicable to --tree
+    ///
     /// [default: no-group]
     #[arg(long, value_enum)]
     group_devices: Option<display::Group>,
@@ -240,12 +242,6 @@ struct Args {
     #[arg(long, hide = true, exclusive = true)]
     gen: bool,
 
-    /// Show USB Type-C ports with the capabilities of the port, partner and cable, followed by the devices connected via each port
-    ///
-    /// Shortcut for '--group-devices typec-port'. Use with --json to output only the Type-C port data. Supported on macOS and Linux
-    #[arg(long, default_value_t = false)]
-    typec: bool,
-
     /// Use the system_profiler command on macOS to get USB data
     ///
     /// If not using nusb this is the default for macOS, merging with libusb data for verbose output. nusb uses IOKit directly so does not use system_profiler by default
@@ -278,14 +274,13 @@ macro_rules! eprintexit {
     };
 }
 
-/// Print in bold orange warning and log
-#[allow(unused_macros)]
+/// Print in bold orange warning to stderr and log
 macro_rules! wprintln {
-    ($error:expr) => {
-        // `stringify!` will convert the expression *as it is* into a string.
-        println!("{}", $error.to_string().bold().yellow());
-        log::warn!($error)
-    };
+    ($error:expr) => {{
+        let e = $error.to_string();
+        eprintln!("{}", e.bold().yellow());
+        log::warn!("{e}");
+    }};
 }
 
 /// Merges non-Option Config with passed `Args`
@@ -1018,6 +1013,11 @@ fn cyme() -> Result<()> {
         }
     };
 
+    // print_settings drops grouping with tree; warn since typec-port grouping shows data the tree does not
+    if config.tree && config.group_devices == Some(display::Group::TypecPort) {
+        wprintln!("--group-devices typec-port does not apply to --tree; use --blocks typec-port to show the port each device is connected via");
+    }
+
     // create print settings from config - merged with arg flags above
     let mut settings = config.print_settings();
     settings.terminal_size = terminal_size().map(|(w, h)| (w.0, h.0));
@@ -1036,12 +1036,17 @@ fn cyme() -> Result<()> {
             )
         })
     });
-    if args.typec {
-        settings.group_devices = display::Group::TypecPort;
-    }
     let typec_group = settings.group_devices == display::Group::TypecPort;
-    if (typec_group || typec_blocks) && spusb.typec_ports.is_none() && args.from_json.is_none() {
-        spusb.typec_ports = profiler::get_typec_ports();
+    if (typec_group || typec_blocks) && spusb.typec_ports.is_none() {
+        match args.from_json.as_ref() {
+            Some(f) => wprintln!(format!("No USB Type-C port data in {}", f.display())),
+            None => {
+                spusb.typec_ports = profiler::get_typec_ports();
+                if spusb.typec_ports.is_none() {
+                    wprintln!("USB Type-C port information is not available on this system");
+                }
+            }
+        }
     }
 
     log::trace!("Returned system_profiler data\n\r{spusb:#?}");
