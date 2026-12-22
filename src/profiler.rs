@@ -33,6 +33,8 @@ pub use types::*;
 
 #[cfg(feature = "libusb")]
 pub mod libusb;
+#[cfg(any(target_os = "linux", test))]
+pub mod linux;
 #[cfg(target_os = "macos")]
 pub mod macos;
 #[cfg(feature = "nusb")]
@@ -630,7 +632,7 @@ where
 
     /// Build the [`SystemProfile`] from the Profiler get_devices and get_root_hubs (for buses) functions
     fn get_spusb(&mut self, options: &ProfilerOptions) -> Result<SystemProfile> {
-        let mut spusb = SystemProfile { buses: Vec::new() };
+        let mut spusb = SystemProfile::default();
 
         if options.depth.includes_extra() {
             log::info!("Building SystemProfile using {self:?} with extra device data");
@@ -719,6 +721,10 @@ where
                 spusb.buses.push(bus);
             }
             spusb.buses.sort_by_key(|b| b.usb_bus_number);
+        }
+
+        if options.depth.includes_extra() {
+            spusb.typec_ports = get_typec_ports();
         }
 
         Ok(spusb)
@@ -871,6 +877,30 @@ pub fn get_spusb_with_extra() -> Result<SystemProfile> {
         depth: ProfileDepth::Standard,
         ..Default::default()
     })
+}
+
+/// Profile the USB Type-C connectors on the system, including partner and cable identity where available
+///
+/// Returns `None` if unsupported on the platform or profiling failed (logged). Called by the profilers when [`ProfileDepth::includes_extra`] to fill [`SystemProfile::typec_ports`].
+pub fn get_typec_ports() -> Option<Vec<usb::TypecPort>> {
+    #[cfg(target_os = "macos")]
+    {
+        macos::typec::get_typec_ports()
+            .map_err(|e| log::warn!("Failed to profile Type-C ports: {e}"))
+            .ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        linux::typec::get_typec_ports()
+            .map_err(|e| log::warn!("Failed to profile Type-C ports: {e}"))
+            .ok()
+    }
+
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
 }
 
 /// Build [`SystemProfile`] with [`ProfilerOptions`] to allow for more performant profiling when using filters

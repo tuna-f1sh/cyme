@@ -83,6 +83,18 @@ struct Args {
     #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
     bus_blocks: Option<Vec<display::BusBlocks>>,
 
+    /// Specify the blocks which will be displayed for each USB Type-C port when grouping by port and in what order. Supply arg multiple times or csv to specify multiple blocks.
+    ///
+    /// [default: connected,name,data-role,power-role,active-modes,partner-vid-pid,partner-vendor,cable-type,cable-usb-speed,cable-current]
+    #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
+    typec_blocks: Option<Vec<display::TypecBlocks>>,
+
+    /// Specify the blocks which will be displayed for each USB PD identity (partner SOP, cable SOP') of a Type-C port with --verbose when grouping by port, and in what order. Supply arg multiple times or csv to specify multiple blocks.
+    ///
+    /// [default: address,vendor-id,product-id,bcd-device,pd-revision,product-type,capabilities]
+    #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
+    pd_blocks: Option<Vec<display::PdBlocks>>,
+
     /// Specify the blocks which will be displayed for each configuration and in what order. Supply arg multiple times or csv to specify multiple blocks.
     ///
     /// [default: number,icon-attributes,max-power,name]
@@ -101,7 +113,7 @@ struct Args {
     #[arg(long, value_enum, value_delimiter = ',', num_args = 1..)]
     endpoint_blocks: Option<Vec<display::EndpointBlocks>>,
 
-    /// Operation to perform on the blocks supplied via --blocks, --bus-blocks, --config-blocks, --interface-blocks and --endpoint-blocks
+    /// Operation to perform on the blocks supplied via --blocks, --bus-blocks, --typec-blocks, --pd-blocks, --config-blocks, --interface-blocks and --endpoint-blocks
     ///
     /// Default is 'add' for ease of use, 'new' is more explicit and was legacy behaviour (< 2.3.0)
     ///
@@ -126,6 +138,8 @@ struct Args {
     sort_buses: bool,
 
     /// Group devices by value when listing
+    ///
+    /// 'typec-port' shows each USB Type-C port with the capabilities of the port, partner and cable, followed by the devices connected via it; with --json only the Type-C port data is output. Supported on macOS and Linux. Not applicable to --tree
     ///
     /// [default: no-group]
     #[arg(long, value_enum)]
@@ -260,14 +274,13 @@ macro_rules! eprintexit {
     };
 }
 
-/// Print in bold orange warning and log
-#[allow(unused_macros)]
+/// Print in bold orange warning to stderr and log
 macro_rules! wprintln {
-    ($error:expr) => {
-        // `stringify!` will convert the expression *as it is* into a string.
-        println!("{}", $error.to_string().bold().yellow());
-        log::warn!($error)
-    };
+    ($error:expr) => {{
+        let e = $error.to_string();
+        eprintln!("{}", e.bold().yellow());
+        log::warn!("{e}");
+    }};
 }
 
 /// Merges non-Option Config with passed `Args`
@@ -714,6 +727,16 @@ fn merge_blocks(config: &Config, args: &Args, settings: &mut display::PrintSetti
             Some(block_op.new_or_op(config.bus_blocks.to_owned(), blocks, settings.more)?);
     }
 
+    if let Some(blocks) = &args.typec_blocks {
+        settings.typec_blocks =
+            Some(block_op.new_or_op(config.typec_blocks.to_owned(), blocks, settings.more)?);
+    }
+
+    if let Some(blocks) = &args.pd_blocks {
+        settings.pd_blocks =
+            Some(block_op.new_or_op(config.pd_blocks.to_owned(), blocks, settings.more)?);
+    }
+
     if let Some(blocks) = &args.config_blocks {
         settings.config_blocks =
             Some(block_op.new_or_op(settings.config_blocks.to_owned(), blocks, settings.more)?);
@@ -990,10 +1013,41 @@ fn cyme() -> Result<()> {
         }
     };
 
+    // print_settings drops grouping with tree; warn since typec-port grouping shows data the tree does not
+    if config.tree && config.group_devices == Some(display::Group::TypecPort) {
+        wprintln!("--group-devices typec-port does not apply to --tree; use --blocks typec-port to show the port each device is connected via");
+    }
+
     // create print settings from config - merged with arg flags above
     let mut settings = config.print_settings();
     settings.terminal_size = terminal_size().map(|(w, h)| (w.0, h.0));
     merge_blocks(&config, &args, &mut settings)?;
+
+    // Type-C ports are only profiled with extra depth so get them if required for display
+    let typec_blocks = settings.device_blocks.as_ref().is_some_and(|b| {
+        b.iter().any(|b| {
+            matches!(
+                b,
+                display::DeviceBlocks::TypecPort
+                    | display::DeviceBlocks::TypecCableType
+                    | display::DeviceBlocks::TypecCableSpeed
+                    | display::DeviceBlocks::TypecCableCurrent
+                    | display::DeviceBlocks::TypecCableVoltage
+            )
+        })
+    });
+    let typec_group = settings.group_devices == display::Group::TypecPort;
+    if (typec_group || typec_blocks) && spusb.typec_ports.is_none() {
+        match args.from_json.as_ref() {
+            Some(f) => wprintln!(format!("No USB Type-C port data in {}", f.display())),
+            None => {
+                spusb.typec_ports = profiler::get_typec_ports();
+                if spusb.typec_ports.is_none() {
+                    wprintln!("USB Type-C port information is not available on this system");
+                }
+            }
+        }
+    }
 
     log::trace!("Returned system_profiler data\n\r{spusb:#?}");
 

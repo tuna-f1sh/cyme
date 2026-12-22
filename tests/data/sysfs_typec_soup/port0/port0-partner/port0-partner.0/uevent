@@ -1,0 +1,5 @@
+DEVTYPE=typec_partner_alternate_mode
+DRIVER=typec_displayport
+SVID=FF01
+MODE=1
+MODALIAS=typec:idFF01

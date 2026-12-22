@@ -31,6 +31,10 @@ pub struct Config {
     pub blocks: Option<Vec<display::DeviceBlocks>>,
     /// Default [`crate::display::BusBlocks`] to use for displaying buses
     pub bus_blocks: Option<Vec<display::BusBlocks>>,
+    /// Default [`crate::display::TypecBlocks`] to use for displaying USB Type-C ports
+    pub typec_blocks: Option<Vec<display::TypecBlocks>>,
+    /// Default [`crate::display::PdBlocks`] to use for displaying USB PD identities of Type-C ports
+    pub pd_blocks: Option<Vec<display::PdBlocks>>,
     /// Default [`crate::display::ConfigurationBlocks`] to use for device configurations
     pub config_blocks: Option<Vec<display::ConfigurationBlocks>>,
     /// Default [`crate::display::InterfaceBlocks`] to use for device interfaces
@@ -149,6 +153,8 @@ impl Config {
             icons: icon::example_theme(),
             blocks: Some(display::DeviceBlocks::example_blocks()),
             bus_blocks: Some(display::BusBlocks::example_blocks()),
+            typec_blocks: Some(display::TypecBlocks::example_blocks()),
+            pd_blocks: Some(display::PdBlocks::example_blocks()),
             config_blocks: Some(display::ConfigurationBlocks::example_blocks()),
             interface_blocks: Some(display::InterfaceBlocks::example_blocks()),
             endpoint_blocks: Some(display::EndpointBlocks::example_blocks()),
@@ -286,6 +292,8 @@ impl Config {
     pub fn merge_print_settings(&mut self, settings: &display::PrintSettings) {
         self.blocks = settings.device_blocks.clone();
         self.bus_blocks = settings.bus_blocks.clone();
+        self.typec_blocks = settings.typec_blocks.clone();
+        self.pd_blocks = settings.pd_blocks.clone();
         self.config_blocks = settings.config_blocks.clone();
         self.interface_blocks = settings.interface_blocks.clone();
         self.endpoint_blocks = settings.endpoint_blocks.clone();
@@ -333,7 +341,11 @@ impl Config {
                 display::Encoding::Glyphs
             }
         });
-        let group_devices = if self.group_devices == Some(display::Group::Bus) && self.tree {
+        let group_devices = if self
+            .group_devices
+            .is_some_and(|g| g != display::Group::NoGroup)
+            && self.tree
+        {
             log::warn!("--group-devices with --tree is ignored; will print as tree");
             display::Group::NoGroup
         } else {
@@ -342,6 +354,8 @@ impl Config {
         display::PrintSettings {
             device_blocks: self.blocks.clone(),
             bus_blocks: self.bus_blocks.clone(),
+            typec_blocks: self.typec_blocks.clone(),
+            pd_blocks: self.pd_blocks.clone(),
             config_blocks: self.config_blocks.clone(),
             interface_blocks: self.interface_blocks.clone(),
             endpoint_blocks: self.endpoint_blocks.clone(),

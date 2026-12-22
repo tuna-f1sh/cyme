@@ -17,6 +17,9 @@ pub mod descriptors;
 pub use descriptors::*;
 pub mod path;
 pub use path::*;
+pub mod pd;
+pub mod typec;
+pub use typec::{TypecCable, TypecPartner, TypecPort};
 
 use crate::error::{self, Error, ErrorKind};
 use crate::profiler::InternalData;
